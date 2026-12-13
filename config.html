@@ -1,0 +1,134 @@
+<div id="AudioResumeConfigPage" data-role="page" class="page type-interior pluginConfigurationPage"
+     data-require="emby-input,emby-checkbox,emby-button">
+    <div data-role="content" class="content-primary">
+        <h2>Audio Resume</h2>
+        <form>
+            <label class="checkboxContainer">
+                <input is="emby-checkbox" id="Enabled" type="checkbox" />
+                <span>Enable Audio Resume</span>
+            </label>
+            <fieldset>
+                <legend>Target libraries</legend>
+                <div id="AudioResumeLibraries"></div>
+                <p class="fieldDescription">Select the libraries where Audio Resume should track playback.</p>
+            </fieldset>
+            <div class="inputContainer">
+                <input is="emby-input" id="MinimumMinutes" type="number" min="0" max="1440"
+                       label="Minimum duration (minutes)" required />
+            </div>
+            <div class="inputContainer">
+                <input is="emby-input" id="SaveSeconds" type="number" min="5" max="600"
+                       label="Save interval (seconds)" required />
+            </div>
+            <label class="checkboxContainer">
+                <input is="emby-checkbox" id="SaveOnStop" type="checkbox" />
+                <span>Save on playback stop</span>
+            </label>
+            <label class="checkboxContainer">
+                <input is="emby-checkbox" id="AutoResume" type="checkbox" />
+                <span>Automatically resume audio</span>
+            </label>
+            <label class="checkboxContainer">
+                <input is="emby-checkbox" id="PerUser" type="checkbox" />
+                <span>Keep each user's progress separate</span>
+            </label>
+            <p class="fieldDescription">With this setting off, all users share a listening position for each track.</p>
+            <button is="emby-button" class="raised button-submit block" type="submit" disabled>
+                <span>Save</span>
+            </button>
+            <p id="AudioResumeStatus" role="status"></p>
+        </form>
+    </div>
+    <script>
+        (() => {
+            const pluginId = 'd923cf14-2280-4fc1-a703-450b942af309';
+            const page = document.querySelector('#AudioResumeConfigPage');
+            const form = page.querySelector('form');
+            const save = form.querySelector('button[type="submit"]');
+            const libraries = page.querySelector('#AudioResumeLibraries');
+            const status = page.querySelector('#AudioResumeStatus');
+            const flags = ['Enabled', 'SaveOnStop', 'AutoResume', 'PerUser'];
+            const numbers = ['MinimumMinutes', 'SaveSeconds'];
+            const field = name => form.querySelector('#' + name);
+            const normalize = id => id.replace(/-/g, '').toLowerCase();
+            let configuration;
+
+            function addLibrary(name, id, checked) {
+                const label = document.createElement('label');
+                label.className = 'checkboxContainer';
+                label.innerHTML = '<input is="emby-checkbox" type="checkbox" /><span></span>';
+                const input = label.querySelector('input');
+                input.value = id;
+                label.querySelector('span').textContent = name;
+                libraries.append(label);
+                input.checked = checked;
+            }
+
+            page.addEventListener('pageshow', async () => {
+                save.disabled = true;
+                status.textContent = 'Loading settings…';
+                try {
+                    const [settings, folders] = await Promise.all([
+                        ApiClient.getPluginConfiguration(pluginId),
+                        ApiClient.getVirtualFolders()
+                    ]);
+                    configuration = settings;
+                    flags.forEach(name => { field(name).checked = settings[name]; });
+                    numbers.forEach(name => { field(name).value = settings[name]; });
+                    const selected = new Set((settings.LibraryIds || []).map(normalize));
+                    const available = folders.filter(folder => folder.ItemId);
+                    if (!selected.size && settings.LibraryName) {
+                        const matches = available.filter(folder => folder.Name.toLowerCase() === settings.LibraryName.toLowerCase());
+                        if (matches.length === 1) {
+                            selected.add(normalize(matches[0].ItemId));
+                        }
+                    }
+
+                    libraries.replaceChildren();
+                    for (const folder of available) {
+                        addLibrary(folder.Name, folder.ItemId, selected.delete(normalize(folder.ItemId)));
+                    }
+                    for (const id of selected) {
+                        addLibrary('Unavailable library (' + id + ')', id, true);
+                    }
+                    if (!libraries.children.length) {
+                        libraries.textContent = 'No Jellyfin libraries are available.';
+                    }
+                    status.textContent = '';
+                    save.disabled = false;
+                } catch (error) {
+                    console.error('Unable to load Audio Resume configuration', error);
+                    libraries.replaceChildren();
+                    status.textContent = 'Could not load the settings or libraries. Reopen this page to retry.';
+                }
+            });
+
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (save.disabled) {
+                    return;
+                }
+
+                save.disabled = true;
+                status.textContent = 'Saving…';
+                try {
+                    const updated = { ...configuration, LibraryName: '' };
+                    updated.LibraryIds = Array.from(libraries.querySelectorAll('input:checked'), input => {
+                        const id = normalize(input.value);
+                        return id.replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
+                    });
+                    flags.forEach(name => { updated[name] = field(name).checked; });
+                    numbers.forEach(name => { updated[name] = field(name).valueAsNumber; });
+                    await ApiClient.updatePluginConfiguration(pluginId, updated);
+                    configuration = updated;
+                    status.textContent = 'Saved. Playback settings apply the next time a track starts.';
+                } catch (error) {
+                    console.error('Unable to save Audio Resume configuration', error);
+                    status.textContent = 'Could not save settings. Try again.';
+                } finally {
+                    save.disabled = false;
+                }
+            });
+        })();
+    </script>
+</div>

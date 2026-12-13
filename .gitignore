@@ -1,0 +1,23 @@
+# Build and test outputs
+bin/
+obj/
+/dist/
+TestResults/
+*.trx
+__pycache__/
+*.py[cod]
+
+# Local SDK, downloads, and Jellyfin test instance
+/.dotnet/
+/.dotnet-home/
+/.nuget-local/
+/.reference-local/
+*.local.*
+
+# Editor and operating system files
+.vs/
+*.user
+*.suo
+*.rsuser
+Thumbs.db
+.DS_Store

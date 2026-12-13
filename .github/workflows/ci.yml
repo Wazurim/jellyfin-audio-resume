@@ -1,0 +1,143 @@
+name: Audio Resume
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub release and update the main catalog
+        type: boolean
+        default: false
+      changelog:
+        description: Release notes for the catalog and GitHub release
+        type: string
+        default: Experimental release. Resume depends on the Jellyfin client.
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        jellyfin: ['10.11.0', '12.0.0']
+    env:
+      JELLYFIN_VERSION: ${{ matrix.jellyfin }}
+      CHANGELOG: ${{ inputs.changelog || 'Development build' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.405
+      - name: Select build SDK
+        run: dotnet new globaljson --sdk-version 10.0.405 --roll-forward disable
+      - name: Restore
+        run: dotnet restore tests/AudioResume.Tests/AudioResume.Tests.csproj "-p:JellyfinVersion=$JELLYFIN_VERSION"
+      - name: Compile and test
+        run: |
+          dotnet test tests/AudioResume.Tests/AudioResume.Tests.csproj --no-restore -c Release "-p:JellyfinVersion=$JELLYFIN_VERSION"
+          python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Package
+        run: |
+          project=Jellyfin.Plugin.AudioResume.csproj
+          framework=$(dotnet msbuild "$project" -getProperty:TargetFramework "-p:JellyfinVersion=$JELLYFIN_VERSION")
+          version=$(dotnet msbuild "$project" -getProperty:Version "-p:JellyfinVersion=$JELLYFIN_VERSION")
+          python3 scripts/catalog.py package --dll "bin/Release/$framework/Jellyfin.Plugin.AudioResume.dll" \
+            --output packages --jellyfin "$JELLYFIN_VERSION" --version "$version" \
+            --repository "$GITHUB_REPOSITORY" --changelog "$CHANGELOG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audio-resume-jf${{ matrix.jellyfin }}
+          path: packages/
+          if-no-files-found: error
+
+  catalog:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: audio-resume-jf*
+          path: packages
+          merge-multiple: true
+      - name: Verify ZIPs and catalog
+        run: |
+          printf '[]\n' > test-manifest.json
+          python3 scripts/catalog.py merge --manifest test-manifest.json --output proposed-manifest.json \
+            --artifacts packages --repository "$GITHUB_REPOSITORY"
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: catalog
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: audio-resume-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHANGELOG: ${{ inputs.changelog }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: audio-resume-jf*
+          path: packages
+          merge-multiple: true
+      - name: Publish release and catalog
+        run: |
+          main_sha=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo 'Dispatch the release from the current main branch.' >&2
+            exit 1
+          fi
+
+          python3 scripts/catalog.py merge --manifest manifest.json --output manifest.json \
+            --artifacts packages --repository "$GITHUB_REPOSITORY"
+          tag=$(python3 -c 'import xml.etree.ElementTree as ET; print("v" + ET.parse("Jellyfin.Plugin.AudioResume.csproj").findtext(".//VersionPrefix"))')
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Audio Resume $tag" --notes="$CHANGELOG"
+          fi
+          draft=$(gh release view "$tag" --json isDraft --jq '.isDraft')
+          if [[ "$draft" == true ]]; then
+            release_sha=$(gh release view "$tag" --json targetCommitish --jq '.targetCommitish')
+          else
+            release_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
+          fi
+          if [[ "$release_sha" != "$GITHUB_SHA" ]]; then
+            echo "Release $tag already belongs to another commit. Increment VersionPrefix for a new release." >&2
+            exit 1
+          fi
+
+          mkdir verified
+          assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          for package in packages/*.zip; do
+            asset=${package##*/}
+            if ! grep -Fxq -- "$asset" <<< "$assets"; then
+              if [[ "$draft" != true ]]; then
+                echo "Published release $tag is missing $asset." >&2
+                exit 1
+              fi
+              gh release upload "$tag" "$package"
+            fi
+            gh release download "$tag" --pattern "$asset" --dir verified
+            cmp "$package" "verified/$asset"
+          done
+
+          if [[ "$draft" == true ]]; then
+            gh release edit "$tag" --draft=false
+          fi
+          if ! git diff --quiet -- manifest.json; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add manifest.json
+            git commit -m "Publish Audio Resume $tag catalog"
+            git push origin HEAD:main
+          fi
