@@ -1,1 +1,28 @@
-[]
+[
+  {
+    "guid": "d923cf14-2280-4fc1-a703-450b942af309",
+    "name": "Audio Resume",
+    "description": "Server-side listening positions for long audio tracks in selected libraries.",
+    "overview": "Resume long audio tracks",
+    "owner": "Wazurim",
+    "category": "General",
+    "versions": [
+      {
+        "version": "0.2.0.1",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/Wazurim/jellyfin-audio-resume/releases/download/v0.2.0/AudioResume-jf12.0.0.zip",
+        "checksum": "4990950637520ac9973436f15e784ccd",
+        "timestamp": "2026-12-13T20:00:39+00:00",
+        "changelog": "First experimental release. Adds automatic audio resume, per-user server-side checkpoints, and library selection. Resume was tested with MP3 playback in Jellyfin Web on Jellyfin 12.4."
+      },
+      {
+        "version": "0.2.0.0",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/Wazurim/jellyfin-audio-resume/releases/download/v0.2.0/AudioResume-jf10.11.0.zip",
+        "checksum": "bba682e3f63a46e0193907348aa2d926",
+        "timestamp": "2026-12-13T20:00:41+00:00",
+        "changelog": "First experimental release. Adds automatic audio resume, per-user server-side checkpoints, and library selection. Resume was tested with MP3 playback in Jellyfin Web on Jellyfin 12.4."
+      }
+    ]
+  }
+]
